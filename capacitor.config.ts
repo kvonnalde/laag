@@ -4,7 +4,7 @@ const config: CapacitorConfig = {
   appId: 'com.laag.app',
   appName: 'LAAG',
   webDir: 'dist',
-  backgroundColor: '#F7F8F2',
+  backgroundColor: '#F7F7F7',
 }
 
 export default config

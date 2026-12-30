@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 
 async function createTrip(page: Page) {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Plan a new trip' }).click()
+  await page.getByRole('button', { name: 'New trip', exact: true }).click()
   await page.getByLabel('Trip name', { exact: true }).fill('Cebu adventure')
   await page.getByLabel('Destination', { exact: true }).fill('Cebu')
   await page.getByLabel('Estimated budget', { exact: true }).fill('1000')
@@ -34,6 +34,11 @@ test('full local workflow: expenses, partial settlements, PDF and persistent off
   await page.getByRole('navigation', { name: 'Trip workspace' }).getByRole('link', { name: 'Settlements' }).click()
   await page.getByRole('button', { name: 'Track settlement' }).click()
   await expect(page.getByText('pending', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: /See saved calculation/ }).click()
+  const calculation = page.getByRole('dialog', { name: /Why Bob owes Alice/ })
+  await expect(calculation.getByText('Beach dinner')).toBeVisible()
+  await expect(calculation.getByText('Expense breakdown')).toBeVisible()
+  await calculation.getByRole('button', { name: 'Close' }).click()
   await page.getByRole('button', { name: 'Record payment' }).click()
   await page.getByLabel('Payment amount (PHP)', { exact: true }).fill('20')
   await page.getByRole('button', { name: 'Save', exact: true }).click()

@@ -5,7 +5,7 @@ import { LaagService } from './laagService'
 import { fixture, participants, trip } from '../tests/fixtures'
 import { calculateBalances, untrackedRecommendations } from '../domain/finance'
 import { validateSnapshot } from '../domain/validation'
-import { emptySnapshot } from '../types/models'
+import { emptySnapshot, tripBudgetPayerId } from '../types/models'
 
 const databases: LaagDatabase[] = []
 function setup() {
@@ -51,20 +51,53 @@ describe('storage, services and backup', () => {
   it('tracks recommendations as pending, rejects duplicate obligations and validates payments', async () => {
     const { service } = setup()
     const data = fixture()
+    data.expenses[0].payers = [{ participantId: 'alice', amount: 7000 }, { participantId: 'cara', amount: 3000 }]
     await service.importBackup(data, 'replace')
     const recommendation = untrackedRecommendations(calculateBalances(data.participants, data.expenses, []), [])[0]
     await service.trackSettlement(trip.id, recommendation)
     await expect(service.trackSettlement(trip.id, recommendation)).rejects.toThrow('changed')
     const settlement = (await service.read()).settlements[0]
     expect(settlement.payments).toHaveLength(0)
+    expect(settlement.calculation?.participants.find(p => p.participantId === 'bob')).toMatchObject({
+      participantName: 'Bob', contribution: 0, expenseShare: 3333, availableBalance: -3333,
+    })
+    expect(settlement.calculation?.relatedExpenses[0]).toMatchObject({ name: 'Dinner', fromPaid: 0, fromShare: 3333, toPaid: 7000, toShare: 3334 })
+    expect(settlement.calculation?.relatedExpenses[0].payers).toEqual([
+      { participantId: 'alice', participantName: 'Alice', amount: 7000 },
+      { participantId: 'cara', participantName: 'Cara', amount: 3000 },
+    ])
+    const revised = { ...data.expenses[0], amount: 12000, payers: [{ participantId: 'alice', amount: 12000 }] }
+    await service.saveExpense({ ...revised, splitMethod: 'equal', splitInputs: data.participants.map(p => ({ participantId: p.id, value: 1 })) })
+    const afterEdit = (await service.read()).settlements[0]
+    expect(afterEdit.calculation?.relatedExpenses[0].total).toBe(10000)
+    expect(afterEdit.calculation?.participants.find(p => p.participantId === 'bob')?.expenseShare).toBe(3333)
     await service.addPayment(settlement.id, { amount: 1000, date: '2026-12-02', method: 'Cash', notes: 'Partial' })
     await expect(service.addPayment(settlement.id, { amount: 999999, date: '2026-12-02', method: 'Cash', notes: '' })).rejects.toThrow('exceeds')
     await expect(service.deleteSettlement(settlement.id)).rejects.toThrow('history')
     expect((await service.read()).settlements[0].payments).toHaveLength(1)
   })
+  it('rejects trip-budget payments beyond the remaining amount but accepts personal payments', async () => {
+    const { service } = setup()
+    const data = fixture()
+    data.trips[0].budget = data.expenses[0].amount
+    await service.importBackup(data, 'replace')
+    const input = {
+      id: 'expense-2', tripId: trip.id, name: 'Extra tickets', amount: 5000,
+      category: 'Activities' as const, date: '2026-12-02', description: '',
+      payers: [{ participantId: tripBudgetPayerId, amount: 5000 }],
+      splitMethod: 'equal' as const, splitInputs: participants.map(p => ({ participantId: p.id, value: 1 })),
+    }
+    await expect(service.saveExpense(input)).rejects.toThrow('already used up')
+    expect((await service.read()).expenses).toHaveLength(1)
+    await service.saveExpense({ ...input, payers: [{ participantId: 'alice', amount: 5000 }] })
+    expect((await service.read()).expenses).toHaveLength(2)
+  })
   it('round trips JSON; rejects invalid dates, totals, duplicates and foreign references', () => {
     const { service } = setup()
     expect(service.parseBackup(service.exportBackup(fixture()))).toEqual(fixture())
+    const funded = fixture()
+    funded.expenses[0].payers = [{ participantId: tripBudgetPayerId, amount: 2000 }, { participantId: 'alice', amount: 8000 }]
+    expect(service.parseBackup(service.exportBackup(funded))).toEqual(funded)
     const invalid = fixture()
     invalid.expenses[0].payers[0].amount--
     expect(() => validateSnapshot(invalid)).toThrow('contributions')

@@ -1,5 +1,5 @@
-import type { Snapshot, Trip } from '../types/models'
-import { budgetSummary, calculateBalances, paidAmount, paymentStatus, recommendSettlements } from '../domain/finance'
+import { tripBudgetPayerId, type Snapshot, type Trip } from '../types/models'
+import { budgetSummary, calculateBalances, paidAmount, paymentStatus, personalExpenseShares, recommendSettlements } from '../domain/finance'
 import { moneyInput } from '../domain/money'
 
 export interface ReportSection { title: string; lines: string[] }
@@ -11,7 +11,7 @@ export function buildReport(data: Snapshot, trip: Trip, participantId?: string):
   const settlements = data.settlements.filter(s => s.tripId === trip.id)
   const balances = calculateBalances(participants, expenses, settlements)
   const budget = budgetSummary(trip.budget, expenses)
-  const name = (id: string) => participants.find(p => p.id === id)?.name ?? 'Unknown participant'
+  const name = (id: string) => id === tripBudgetPayerId ? 'Trip budget' : participants.find(p => p.id === id)?.name ?? 'Unknown participant'
   const money = (n: number) => `${trip.currency} ${n < 0 ? '-' : ''}${moneyInput(Math.abs(n), trip.currency)}`
   if (participantId && !participants.some(p => p.id === participantId)) throw new Error('Participant not found in this trip.')
   const selected = participantId ? balances.filter(b => b.participantId === participantId) : balances
@@ -30,6 +30,7 @@ export function buildReport(data: Snapshot, trip: Trip, participantId?: string):
         lines: selectedExpenses.flatMap(e => [`${e.date} | ${e.name} | ${e.category} | ${money(e.amount)} | ${e.splitMethod} split`,
           `Paid by: ${e.payers.map(p => `${name(p.participantId)} ${money(p.amount)}`).join('; ')}`,
           `Assigned shares: ${e.shares.map(s => `${name(s.participantId)} ${money(s.amount)}`).join('; ')}`,
+          ...(e.payers.some(p => p.participantId === tripBudgetPayerId) ? [`Personal shares after trip-budget cover: ${personalExpenseShares(e).map(s => `${name(s.participantId)} ${money(s.amount)}`).join('; ')}`] : []),
           ...(e.description ? [`Notes: ${e.description}`] : []), '']) },
       { title: participantId ? 'Individual financial summary' : 'Participant financial summary and outstanding balances',
         lines: selected.flatMap(b => [`${name(b.participantId)}`, `Total contribution: ${money(b.paid)} | Total expense share: ${money(b.share)}`,
@@ -67,14 +68,14 @@ export async function generatePdf(report: FinancialReport): Promise<Blob> {
       doc.text(part, 18, y); y += size * 0.48 + 2
     }
   }
-  addLine('LAAG', 24, '#176B55')
+  addLine('LAAG', 24, '#353535')
   addLine(report.title, 16)
   addLine(report.subtitle, 11)
   addLine(`Generated locally: ${new Date().toISOString()}`, 8, '#66756F')
   for (const section of report.sections) {
     y += 6
     if (y > pageHeight - 40) { doc.addPage(); y = 24 }
-    addLine(section.title, 13, '#176B55')
+    addLine(section.title, 13, '#353535')
     for (const line of section.lines.length ? section.lines : ['No records.']) addLine(line)
   }
   const count = doc.getNumberOfPages()

@@ -1,7 +1,8 @@
 import { DexieStorageAdapter } from '../database/dexie'
-import { splitExpense, paidAmount, calculateBalances, untrackedRecommendations, type Recommendation } from '../domain/finance'
+import { splitExpense, paidAmount, calculateBalances, untrackedRecommendations, explainSettlement, type Recommendation } from '../domain/finance'
+import { formatMoney, safeSum } from '../domain/money'
 import { LaagRepository } from '../repositories/laagRepository'
-import { backupSchema, type Trip, type Participant, type Expense, type Settlement, type Payment, type Snapshot } from '../types/models'
+import { backupSchema, tripBudgetPayerId, type Trip, type Participant, type Expense, type Settlement, type Payment, type Snapshot } from '../types/models'
 import { validateSnapshot } from '../domain/validation'
 
 export const newId = () => crypto.randomUUID()
@@ -48,6 +49,18 @@ export class LaagService {
   saveExpense(input: Omit<Expense, 'shares' | 'createdAt' | 'updatedAt'>) {
     return this.repository.mutate(data => {
       const existing = data.expenses.find(e => e.id === input.id)
+      const budgetPaid = safeSum(input.payers.filter(p => p.participantId === tripBudgetPayerId).map(p => p.amount))
+      if (budgetPaid > 0) {
+        const trip = data.trips.find(t => t.id === input.tripId)
+        if (!trip) throw new Error('Trip not found.')
+        const previousSpend = safeSum(data.expenses.filter(e => e.tripId === input.tripId && e.id !== input.id).map(e => e.amount))
+        const availableBudget = Math.max(0, trip.budget - previousSpend)
+        if (budgetPaid > availableBudget) {
+          throw new Error(availableBudget === 0
+            ? 'The trip budget is already used up. Select participant payer(s) to cover this expense from personal funds.'
+            : `Only ${formatMoney(availableBudget, trip.currency)} remains in the trip budget. Reduce its amount and assign the rest to participant payer(s).`)
+        }
+      }
       const expense: Expense = { ...input, shares: splitExpense(input.amount, input.splitMethod, input.splitInputs),
         createdAt: existing?.createdAt ?? now(), updatedAt: now() }
       data.expenses = [...data.expenses.filter(e => e.id !== expense.id), expense]
@@ -65,7 +78,10 @@ export class LaagService {
       if (!available.some(r => r.fromId === recommendation.fromId && r.toId === recommendation.toId && r.amount === recommendation.amount)) {
         throw new Error('This recommendation has changed. Refresh and try again.')
       }
-      data.settlements.push({ ...recommendation, id: newId(), tripId, payments: [], createdAt: now() })
+      data.settlements.push({
+        ...recommendation, id: newId(), tripId, payments: [], createdAt: now(),
+        calculation: explainSettlement(participants, expenses, settlements, recommendation.fromId, recommendation.toId),
+      })
     })
   }
   addPayment(settlementId: string, payment: Omit<Payment, 'id'>) {

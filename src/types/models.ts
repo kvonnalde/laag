@@ -3,6 +3,7 @@ import { z } from 'zod'
 export const currencies = ['PHP', 'USD', 'EUR', 'GBP', 'JPY', 'KRW', 'AUD', 'CAD', 'SGD', 'THB', 'IDR', 'INR', 'KWD'] as const
 export const categories = ['Transport', 'Accommodation', 'Food & drinks', 'Activities', 'Shopping', 'Other'] as const
 export const splitMethods = ['equal', 'custom', 'percentage', 'shares'] as const
+export const tripBudgetPayerId = '__laag_trip_budget__'
 const id = z.string().min(1).max(100)
 export const moneySchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 const text = z.string().trim().min(1).max(120)
@@ -19,7 +20,7 @@ export const tripSchema = z.object({
   status: z.enum(['planned', 'active', 'completed', 'archived']), createdAt: timestamp, updatedAt: timestamp,
 }).strict().refine(t => t.endDate >= t.startDate, 'End date must be on or after start date')
 
-export const participantSchema = z.object({ id, tripId: id, name: text, active: z.boolean() }).strict()
+export const participantSchema = z.object({ id: id.refine(value => value !== tripBudgetPayerId), tripId: id, name: text, active: z.boolean() }).strict()
 export const allocationSchema = z.object({ participantId: id, amount: moneySchema }).strict()
 export const expenseSchema = z.object({
   id, tripId: id, name: text, amount: moneySchema.refine(n => n > 0, 'Amount must be positive'),
@@ -33,9 +34,30 @@ export const paymentSchema = z.object({
   id, amount: moneySchema.refine(n => n > 0, 'Payment must be positive'),
   date: dateSchema, method: text, notes: description,
 }).strict()
+const signedMoneySchema = z.number().int().safe()
+export const settlementCalculationSchema = z.object({
+  calculatedAt: timestamp,
+  participants: z.array(z.object({
+    participantId: id, participantName: text,
+    contribution: moneySchema, expenseShare: moneySchema,
+    paymentsSent: moneySchema, paymentsReceived: moneySchema,
+    balanceAfterPayments: signedMoneySchema,
+    openSent: moneySchema, openReceived: moneySchema,
+    availableBalance: signedMoneySchema,
+  }).strict()),
+  relatedExpenses: z.array(z.object({
+    expenseId: id, name: text, date: dateSchema, category: z.enum(categories), total: moneySchema,
+    fromPaid: moneySchema, fromShare: moneySchema, toPaid: moneySchema, toShare: moneySchema,
+    payers: z.array(z.object({ participantId: id, participantName: text, amount: moneySchema }).strict()).optional(),
+  }).strict()),
+  openSettlements: z.array(z.object({
+    settlementId: id, fromId: id, fromName: text, toId: id, toName: text,
+    amount: moneySchema, paid: moneySchema, remaining: moneySchema,
+  }).strict()),
+}).strict()
 export const settlementSchema = z.object({
   id, tripId: id, fromId: id, toId: id, amount: moneySchema.refine(n => n > 0),
-  payments: z.array(paymentSchema), createdAt: timestamp,
+  payments: z.array(paymentSchema), createdAt: timestamp, calculation: settlementCalculationSchema.optional(),
 }).strict()
 export const snapshotSchema = z.object({
   trips: z.array(tripSchema), participants: z.array(participantSchema),
@@ -49,6 +71,7 @@ export type Trip = z.infer<typeof tripSchema>
 export type Participant = z.infer<typeof participantSchema>
 export type Expense = z.infer<typeof expenseSchema>
 export type Settlement = z.infer<typeof settlementSchema>
+export type SettlementCalculation = z.infer<typeof settlementCalculationSchema>
 export type Payment = z.infer<typeof paymentSchema>
 export type Allocation = z.infer<typeof allocationSchema>
 export type SplitInput = Expense['splitInputs'][number]

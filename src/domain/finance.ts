@@ -1,4 +1,4 @@
-import type { Allocation, Expense, Participant, Settlement, SplitInput, SplitMethod } from '../types/models'
+import { tripBudgetPayerId, type Allocation, type Expense, type Participant, type Settlement, type SettlementCalculation, type SplitInput, type SplitMethod } from '../types/models'
 import { safeSum } from './money'
 
 export function splitExpense(amount: number, method: SplitMethod, inputs: SplitInput[]): Allocation[] {
@@ -32,6 +32,15 @@ export function paymentStatus(settlement: Settlement): 'pending' | 'partial' | '
   return paid === 0 ? 'pending' : paid < settlement.amount ? 'partial' : 'paid'
 }
 
+export function personalExpenseShares(expense: Expense): Allocation[] {
+  const budgetPaid = safeSum(expense.payers.filter(p => p.participantId === tripBudgetPayerId).map(p => p.amount))
+  const personalAmount = expense.amount - budgetPaid
+  if (personalAmount < 0) throw new Error('Trip budget payments cannot exceed the expense amount.')
+  if (personalAmount === expense.amount) return expense.shares
+  if (personalAmount === 0) return expense.shares.map(share => ({ participantId: share.participantId, amount: 0 }))
+  return splitExpense(personalAmount, 'shares', expense.shares.map(share => ({ participantId: share.participantId, value: share.amount })))
+}
+
 export interface Balance {
   participantId: string
   paid: number
@@ -46,7 +55,7 @@ export interface Recommendation { fromId: string; toId: string; amount: number }
 export function calculateBalances(participants: Participant[], expenses: Expense[], settlements: Settlement[]): Balance[] {
   return participants.map(p => {
     const paid = safeSum(expenses.flatMap(e => e.payers.filter(a => a.participantId === p.id).map(a => a.amount)))
-    const share = safeSum(expenses.flatMap(e => e.shares.filter(a => a.participantId === p.id).map(a => a.amount)))
+    const share = safeSum(expenses.flatMap(e => personalExpenseShares(e).filter(a => a.participantId === p.id).map(a => a.amount)))
     const sent = safeSum(settlements.filter(s => s.fromId === p.id).map(paidAmount))
     const received = safeSum(settlements.filter(s => s.toId === p.id).map(paidAmount))
     return { participantId: p.id, paid, share, net: paid - share, paymentsSent: sent, paymentsReceived: received,
@@ -79,6 +88,61 @@ export function untrackedRecommendations(balances: Balance[], settlements: Settl
       ...settlements.filter(s => s.fromId === b.participantId).map(s => s.amount - paidAmount(s)),
       ...settlements.filter(s => s.toId === b.participantId).map(s => -(s.amount - paidAmount(s)))]),
   })))
+}
+
+export function explainSettlement(
+  participants: Participant[],
+  expenses: Expense[],
+  settlements: Settlement[],
+  fromId: string,
+  toId: string,
+): SettlementCalculation {
+  const balances = calculateBalances(participants, expenses, settlements)
+  const breakdown = balances.map(balance => {
+    const person = participants.find(p => p.id === balance.participantId)!
+    const outgoing = settlements.filter(s => s.fromId === person.id)
+    const incoming = settlements.filter(s => s.toId === person.id)
+    const openSent = safeSum(outgoing.map(s => s.amount - paidAmount(s)))
+    const openReceived = safeSum(incoming.map(s => s.amount - paidAmount(s)))
+    return {
+      participantId: person.id, participantName: person.name,
+      contribution: balance.paid, expenseShare: balance.share,
+      paymentsSent: balance.paymentsSent, paymentsReceived: balance.paymentsReceived,
+      balanceAfterPayments: balance.remaining, openSent, openReceived,
+      availableBalance: safeSum([balance.remaining, openSent, -openReceived]),
+    }
+  })
+  const from = participants.find(p => p.id === fromId)
+  const to = participants.find(p => p.id === toId)
+  if (!from || !to || fromId === toId) throw new Error('Both settlement participants must belong to this trip.')
+  return {
+    calculatedAt: new Date().toISOString(),
+    participants: breakdown,
+    relatedExpenses: expenses.filter(e =>
+      [...e.payers, ...e.shares].some(a => a.participantId === fromId || a.participantId === toId),
+    ).map(e => ({
+      expenseId: e.id, name: e.name, date: e.date, category: e.category, total: e.amount,
+      fromPaid: e.payers.find(a => a.participantId === fromId)?.amount ?? 0,
+      fromShare: personalExpenseShares(e).find(a => a.participantId === fromId)?.amount ?? 0,
+      toPaid: e.payers.find(a => a.participantId === toId)?.amount ?? 0,
+      toShare: personalExpenseShares(e).find(a => a.participantId === toId)?.amount ?? 0,
+      payers: e.payers.map(payer => ({
+        participantId: payer.participantId,
+        participantName: payer.participantId === tripBudgetPayerId ? 'Trip budget' : participants.find(p => p.id === payer.participantId)?.name ?? payer.participantId,
+        amount: payer.amount,
+      })),
+    })),
+    openSettlements: settlements.flatMap(s => {
+      const remaining = s.amount - paidAmount(s)
+      if (!remaining) return []
+      return [{
+        settlementId: s.id, fromId: s.fromId,
+        fromName: participants.find(p => p.id === s.fromId)?.name ?? s.fromId,
+        toId: s.toId, toName: participants.find(p => p.id === s.toId)?.name ?? s.toId,
+        amount: s.amount, paid: paidAmount(s), remaining,
+      }]
+    }),
+  }
 }
 
 export function budgetSummary(budget: number, expenses: Expense[]) {

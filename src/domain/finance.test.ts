@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { budgetSummary, calculateBalances, paidAmount, paymentStatus, recommendSettlements, splitExpense, untrackedRecommendations } from './finance'
+import { budgetSummary, calculateBalances, explainSettlement, paidAmount, paymentStatus, personalExpenseShares, recommendSettlements, splitExpense, untrackedRecommendations } from './finance'
 import { currencyDigits, formatMoney, parseMoney, parseDecimal, safeSum } from './money'
 import { expense, fixture, participants, trip } from '../tests/fixtures'
-import type { Settlement } from '../types/models'
+import { tripBudgetPayerId, type Settlement } from '../types/models'
 
 describe('integer financial engine', () => {
   it('conserves every minor unit with deterministic equal rounding', () => {
@@ -38,6 +38,24 @@ describe('integer financial engine', () => {
     expect(balances.map(b => b.net)).toEqual([6000, -3500, -2500])
     expect(recommendSettlements(balances)).toEqual([{ fromId: 'bob', toId: 'alice', amount: 3500 }, { fromId: 'cara', toId: 'alice', amount: 2500 }])
   })
+  it('covers budget-paid expense shares proportionally without assigning the fund to a person', () => {
+    const funded = {
+      ...expense,
+      payers: [{ participantId: 'alice', amount: 8000 }, { participantId: tripBudgetPayerId, amount: 2000 }],
+      shares: [{ participantId: 'alice', amount: 5000 }, { participantId: 'bob', amount: 3000 }, { participantId: 'cara', amount: 2000 }],
+    }
+    expect(personalExpenseShares(funded)).toEqual([
+      { participantId: 'alice', amount: 4000 },
+      { participantId: 'bob', amount: 2400 },
+      { participantId: 'cara', amount: 1600 },
+    ])
+    const balances = calculateBalances(participants, [funded], [])
+    expect(balances.map(b => b.paid)).toEqual([8000, 0, 0])
+    expect(balances.map(b => b.share)).toEqual([4000, 2400, 1600])
+    expect(safeSum(balances.map(b => b.net))).toBe(0)
+    const fullyFunded = { ...funded, payers: [{ participantId: tripBudgetPayerId, amount: 10000 }] }
+    expect(calculateBalances(participants, [fullyFunded], []).every(b => b.net === 0)).toBe(true)
+  })
   it('does not mark pending recommendations paid; accounts for partial and full payments', () => {
     const pending: Settlement = { id: 's', tripId: trip.id, fromId: 'bob', toId: 'alice', amount: 3333, payments: [], createdAt: trip.createdAt }
     expect(paymentStatus(pending)).toBe('pending')
@@ -51,6 +69,22 @@ describe('integer financial engine', () => {
     expect(balances.map(b => b.remaining)).toEqual([5666, -2333, -3333])
     expect(untrackedRecommendations(balances, [partial])).toEqual([{ fromId: 'cara', toId: 'alice', amount: 3333 }])
     expect(paymentStatus({ ...partial, payments: [{ ...partial.payments[0], amount: 3333 }] })).toBe('paid')
+  })
+  it('explains why a person owes another with expense lines and prior obligation offsets', () => {
+    const pending: Settlement = { id: 's1', tripId: trip.id, fromId: 'bob', toId: 'cara', amount: 1000, payments: [], createdAt: trip.createdAt }
+    const explanation = explainSettlement(participants, [expense], [pending], 'bob', 'alice')
+    const bob = explanation.participants.find(p => p.participantId === 'bob')!
+    const alice = explanation.participants.find(p => p.participantId === 'alice')!
+    expect(bob).toMatchObject({
+      contribution: 0, expenseShare: 3333, paymentsSent: 0, paymentsReceived: 0,
+      balanceAfterPayments: -3333, openSent: 1000, openReceived: 0, availableBalance: -2333,
+    })
+    expect(alice).toMatchObject({ contribution: 10000, expenseShare: 3334, balanceAfterPayments: 6666, availableBalance: 6666 })
+    expect(explanation.relatedExpenses).toEqual([expect.objectContaining({
+      name: 'Dinner', fromPaid: 0, fromShare: 3333, toPaid: 10000, toShare: 3334,
+      payers: [{ participantId: 'alice', participantName: 'Alice', amount: 10000 }],
+    })])
+    expect(explanation.openSettlements).toEqual([expect.objectContaining({ fromName: 'Bob', toName: 'Cara', amount: 1000, paid: 0, remaining: 1000 })])
   })
   it('settles random balanced ledgers to zero using actual transfers', () => {
     for (let seed = 1; seed <= 100; seed++) {
