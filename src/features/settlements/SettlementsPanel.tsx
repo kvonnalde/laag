@@ -11,6 +11,7 @@ import { Card } from '../../components/ui/card'
 import { Input } from '../../components/ui/input'
 import { Textarea } from '../../components/ui/textarea'
 import { ConfirmDialog, EmptyState, Field, FormActions, FormError, Modal, MoneyField, Progress } from '../../components/common'
+import { ParticipantStatementDialog } from '../participants/ParticipantStatementDialog'
 
 export function SettlementsPanel({ tripId }: { tripId: string }) {
   const { trip, participants, expenses, settlements, recommendations, participantName } = useTrip(tripId)
@@ -18,6 +19,8 @@ export function SettlementsPanel({ tripId }: { tripId: string }) {
   const busy = useLaagStore(s => s.busy)
   const [paying, setPaying] = useState<Settlement | null>(null)
   const [removing, setRemoving] = useState<Settlement | null>(null)
+  const [selectedParticipantId, setSelectedParticipantId] = useState('')
+  const [statementId, setStatementId] = useState<string | null>(null)
   const [explaining, setExplaining] = useState<{ fromId: string; toId: string; amount: number; calculation: SettlementCalculation; saved: boolean } | null>(null)
   const [amount, setAmount] = useState('')
   const [date, setDate] = useState(today())
@@ -32,6 +35,7 @@ export function SettlementsPanel({ tripId }: { tripId: string }) {
   })
   return <><div className="section-heading"><div><h2>Settle up, stress less</h2><p className="muted">Simple transfers. Clear payment history.</p></div></div>
     <p className="notice info">Each suggestion is based on everyone’s trip contributions, shared expense amounts, recorded payments, and other unpaid settlements. Tap “See calculation” before tracking. Recommendations are not payments.</p>
+    {participants.length > 0 && <Card className="panel statement-picker"><h3>Check a participant’s breakdown</h3><p className="muted">Every expense share, who pays whom, and actual repayments in one statement.</p><Field label="Choose participant"><select value={selectedParticipantId} onChange={e => setSelectedParticipantId(e.target.value)}><option value="">Select a participant</option>{participants.map(person => <option key={person.id} value={person.id}>{person.name}{!person.active ? ' (inactive)' : ''}</option>)}</select></Field><Button variant="outline" disabled={!selectedParticipantId} onClick={() => setStatementId(selectedParticipantId)}><ClipboardList />View participant breakdown</Button></Card>}
     <Card className="panel"><h3>New settlement recommendations</h3>{recommendations.length ? recommendations.map((r,i) => <div className="recommendation" key={`${r.fromId}-${r.toId}-${i}`}><button className="recommendation-explanation" onClick={() => showCurrentCalculation(r.fromId, r.toId, r.amount)} aria-label={`See calculation: ${participantName(r.fromId)} owes ${participantName(r.toId)} ${formatMoney(r.amount, trip.currency)}`}><span className="transfer-people"><strong>{participantName(r.fromId)}</strong><ArrowRight size={18} /><strong>{participantName(r.toId)}</strong></span><strong>{formatMoney(r.amount, trip.currency)}</strong><span>See calculation</span></button><Button disabled={busy} variant="outline" onClick={() => run(() => laagService.trackSettlement(tripId, r))}><Plus />Track settlement</Button></div>) : <p className="muted">No new transfers to track. Check outstanding settlements below.</p>}</Card>
     <div className="section-heading"><h2>Tracked settlements</h2><span className="muted">{settlements.length} records</span></div>
     {!settlements.length ? <EmptyState title="No tracked settlements" description="Start tracking a recommendation above. Nothing is marked paid automatically." /> : <div className="settlement-grid">{settlements.map(s => {
@@ -47,13 +51,15 @@ export function SettlementsPanel({ tripId }: { tripId: string }) {
       fromId={explaining.fromId} toId={explaining.toId} saved={explaining.saved}
       currentNames={participantName}
       onClose={() => setExplaining(null)}
+      onViewParticipant={id => { setExplaining(null); setStatementId(id) }}
     />}
+    {statementId && <ParticipantStatementDialog tripId={tripId} participantId={statementId} onClose={() => setStatementId(null)} />}
     {paying && <Modal title="Record payment" description={`${participantName(paying.fromId)} pays ${participantName(paying.toId)}. This is a real payment, not a recommendation.`} onClose={() => setPaying(null)}><form onSubmit={async e => { e.preventDefault(); setError(null); try { if (await run(() => laagService.addPayment(paying.id, { amount: parseMoney(amount, trip.currency), date, method, notes }))) setPaying(null) } catch (err) { setError(errorMessage(err)) } }}><MoneyField label={`Payment amount (${trip.currency})`} value={amount} onChange={setAmount} /><Field label="Payment date"><Input type="date" required value={date} onChange={e => setDate(e.target.value)} /></Field><Field label="Payment method"><Input required maxLength={120} value={method} onChange={e => setMethod(e.target.value)} placeholder="Cash, bank transfer, wallet..." /></Field><Field label="Notes"><Textarea maxLength={2000} value={notes} onChange={e => setNotes(e.target.value)} /></Field><FormError error={error} /><FormActions onCancel={() => setPaying(null)} /></form></Modal>}
     {removing && <ConfirmDialog title="Cancel unpaid settlement?" description="No payment history will be deleted. Any balance still owed will return to the recommendations." onClose={() => setRemoving(null)} onConfirm={() => run(() => laagService.deleteSettlement(removing.id))} />}
   </>
 }
 
-function SettlementCalculationDialog({ calculation, amount, currency, fromId, toId, saved, currentNames, onClose }: {
+function SettlementCalculationDialog({ calculation, amount, currency, fromId, toId, saved, currentNames, onClose, onViewParticipant }: {
   calculation: SettlementCalculation
   amount: number
   currency: NonNullable<ReturnType<typeof useTrip>['trip']>['currency']
@@ -62,6 +68,7 @@ function SettlementCalculationDialog({ calculation, amount, currency, fromId, to
   saved: boolean
   currentNames(id: string): string
   onClose(): void
+  onViewParticipant(id: string): void
 }) {
   const name = (id: string) => calculation.participants.find(p => p.participantId === id)?.participantName ?? currentNames(id)
   const money = (value: number) => formatMoney(value, currency)
@@ -86,6 +93,7 @@ function SettlementCalculationDialog({ calculation, amount, currency, fromId, to
   return <Modal title={`Why ${name(fromId)} owes ${name(toId)}`} description={`${money(amount)} is a suggested transfer, not a recorded payment.`} onClose={onClose}>
     {!saved && <p className="notice warning">This is based on the current trip records. The original calculation was not saved for this recommendation.</p>}
     {saved && <p className="notice info">Saved when this settlement was created ({new Date(calculation.calculatedAt).toLocaleString()}). These figures preserve the calculation even if trip expenses change later.</p>}
+    <div className="statement-current-links"><p className="statement-help">For all expense splits and actual payments up to now, open a current participant statement:</p><div className="inline-actions"><Button variant="outline" onClick={() => onViewParticipant(fromId)}>{currentNames(fromId)} · full breakdown</Button><Button variant="outline" onClick={() => onViewParticipant(toId)}>{currentNames(toId)} · full breakdown</Button></div></div>
     <h3 className="calculation-heading">Expense breakdown</h3>
     <p className="muted calculation-intro">These expenses involve at least one person in this transfer. The grand total sums only the expenses listed here.</p>
     {calculation.relatedExpenses.length ? <div className="table-scroll calculation-table expense-breakdown-table"><table>

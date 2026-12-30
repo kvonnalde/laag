@@ -1,4 +1,4 @@
-import { cloneElement, useId, type ReactElement, type ReactNode } from 'react'
+import { cloneElement, useId, useRef, type ReactElement, type ReactNode } from 'react'
 import { Inbox } from 'lucide-react'
 import { Button } from './ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog'
@@ -18,10 +18,11 @@ export function Field({ label, children, hint }: { label: string; children: Reac
 export function MoneyField({ label, value, onChange }: { label: string; value: string; onChange(value: string): void }) {
   return <Field label={label}><Input required inputMode="decimal" value={value} onChange={e => onChange(e.target.value)} placeholder="0.00" /></Field>
 }
-export function Modal({ title, description = 'Changes are saved automatically on this device.', children, onClose }: { title: string; description?: string; children: ReactNode; onClose(): void }) {
+export function Modal({ title, description = 'Changes are saved automatically on this device.', children, onClose, focusTitle = false }: { title: string; description?: string; children: ReactNode; onClose(): void; focusTitle?: boolean }) {
+  const titleRef = useRef<HTMLHeadingElement>(null)
   const busy = useLaagStore(s => s.busy)
   const error = useLaagStore(s => s.error)
-  return <Dialog open onOpenChange={open => { if (!open && !busy) onClose() }}><DialogContent className="laag-dialog" showCloseButton={!busy}><DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>{description}</DialogDescription></DialogHeader><FormError error={error} />{children}</DialogContent></Dialog>
+  return <Dialog open onOpenChange={open => { if (!open && !busy) onClose() }}><DialogContent className="laag-dialog" showCloseButton={!busy} onOpenAutoFocus={focusTitle ? event => { event.preventDefault(); titleRef.current?.focus({ preventScroll: true }) } : undefined}><DialogHeader><DialogTitle ref={titleRef} tabIndex={focusTitle ? -1 : undefined}>{title}</DialogTitle><DialogDescription>{description}</DialogDescription></DialogHeader><FormError error={error} />{children}</DialogContent></Dialog>
 }
 export function FormActions({ onCancel }: { onCancel(): void }) {
   const busy = useLaagStore(s => s.busy)
