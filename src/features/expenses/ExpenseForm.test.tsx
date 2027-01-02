@@ -27,6 +27,10 @@ it('records a real multi-payer percentage expense with only included participant
   await user.type(screen.getByRole('textbox', { name: 'Alice split value' }), '25')
   await user.clear(screen.getByRole('textbox', { name: 'Bob split value' }))
   await user.type(screen.getByRole('textbox', { name: 'Bob split value' }), '75')
+  const preview = screen.getByRole('region', { name: 'Expense share preview' })
+  expect(within(preview).getByRole('row', { name: /Alice/ })).toHaveTextContent('₱25.00')
+  expect(within(preview).getByRole('row', { name: /Bob/ })).toHaveTextContent('₱75.00')
+  expect(preview).toHaveTextContent('Expense total₱100.00')
   await user.click(screen.getByRole('button', { name: /^Save$/ }))
   expect(save).toHaveBeenCalledWith(expect.objectContaining({
     amount: 10000, payers: [{ participantId: 'alice', amount: 6000 }, { participantId: 'bob', amount: 4000 }],

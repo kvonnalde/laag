@@ -1,4 +1,5 @@
 import { Modal } from '../../components/common'
+import { Receipt } from '../../components/Receipt'
 import { buildParticipantStatement } from '../../domain/participantStatement'
 import { formatMoney, safeSum } from '../../domain/money'
 import { useTrip } from '../../hooks/useTrip'
@@ -24,6 +25,23 @@ export function ParticipantStatementDialog({ tripId, participantId, onClose }: {
     }
   }
   return <Modal title={`${name} · breakdown`} description="Current trip records. Check each expense, payment, and remaining transfer below." onClose={onClose} focusTitle>
+    <Receipt title="Participant receipt" subjectLabel="Participant" subject={name} label={`${name} participant receipt`}>
+      <p className="receipt-note">Expenses this participant paid for or shared. Personal shares account for trip-budget cover.</p>
+      {expenseLines.length ? <table className="receipt-table" aria-label={`${name} itemized shares`}>
+        <thead><tr><th scope="col">Item</th><th scope="col">Expense total</th><th scope="col">Personal share</th></tr></thead>
+        <tbody>{expenseLines.map(line => <tr key={line.expense.id}>
+          <th scope="row"><strong>{line.expense.name}</strong><small>{line.expense.date} · {line.expense.category}</small></th>
+          <td>{money(line.expense.amount)}</td><td>{money(line.personal)}</td>
+        </tr>)}</tbody>
+      </table> : <p className="receipt-note">No expense records yet.</p>}
+      <dl className="receipt-totals">
+        <div><dt>Grand total · listed expenses</dt><dd>{money(totals.expenseCost)}</dd></div>
+        <div><dt>Total personal share</dt><dd>{money(balance.share)}</dd></div>
+        <div className="receipt-balance"><dt>{balance.remaining > 0 ? 'To receive' : balance.remaining < 0 ? 'To pay' : 'Settled'}</dt><dd>{money(Math.abs(balance.remaining))}</dd></div>
+      </dl>
+      <p className="receipt-note">Remaining balance includes recorded repayments. Detailed splits and payment history follow below.</p>
+    </Receipt>
+    <Receipt title="Calculation details" subjectLabel="Participant" subject={name} label={`${name} calculation details`}>
     <div className="participant-statement">
       <section aria-label="Balance summary" className="statement-summary">
         <span>Remaining balance</span><strong>{direction(balance.remaining)}</strong>
@@ -112,5 +130,6 @@ export function ParticipantStatementDialog({ tripId, participantId, onClose }: {
         </dl>
       </section>
     </div>
+    </Receipt>
   </Modal>
 }

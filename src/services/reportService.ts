@@ -1,9 +1,16 @@
 import { tripBudgetPayerId, type Snapshot, type Trip } from '../types/models'
 import { budgetSummary, calculateBalances, paidAmount, paymentStatus, personalExpenseShares, recommendSettlements } from '../domain/finance'
-import { moneyInput } from '../domain/money'
+import { moneyInput, safeSum } from '../domain/money'
 
 export interface ReportSection { title: string; lines: string[] }
-export interface FinancialReport { title: string; subtitle: string; sections: ReportSection[] }
+export interface ReceiptItem { name: string; details: string; total: string; shares: string[] }
+export interface ReceiptBalance { name: string; share: string; paid: string; remaining: string }
+export interface FinancialReport {
+  title: string
+  subtitle: string
+  receipt: { items: ReceiptItem[]; total: string; balances: ReceiptBalance[] }
+  sections: ReportSection[]
+}
 
 export function buildReport(data: Snapshot, trip: Trip, participantId?: string): FinancialReport {
   const participants = data.participants.filter(p => p.tripId === trip.id)
@@ -20,6 +27,23 @@ export function buildReport(data: Snapshot, trip: Trip, participantId?: string):
   return {
     title: participantId ? `Individual statement: ${name(participantId)}` : 'Complete trip financial statement',
     subtitle: `${trip.name} | ${trip.destination}`,
+    receipt: {
+      items: selectedExpenses.map(e => {
+        const personalShares = personalExpenseShares(e)
+        const relevantShares = participantId ? personalShares.filter(s => s.participantId === participantId) : personalShares
+        return {
+          name: e.name,
+          details: `${e.date} | ${e.category}\nPaid by: ${e.payers.map(p => `${name(p.participantId)} ${money(p.amount)}`).join('; ')}`,
+          total: money(e.amount),
+          shares: relevantShares.length ? relevantShares.map(s => participantId ? money(s.amount) : `${name(s.participantId)}: ${money(s.amount)}`) : [money(0)],
+        }
+      }),
+      total: money(safeSum(selectedExpenses.map(e => e.amount))),
+      balances: selected.map(b => ({
+        name: name(b.participantId), share: money(b.share), paid: money(b.paid),
+        remaining: b.remaining > 0 ? `To receive: ${money(b.remaining)}` : b.remaining < 0 ? `To pay: ${money(-b.remaining)}` : 'Settled',
+      })),
+    },
     sections: [
       { title: 'Trip information', lines: [`Trip: ${trip.name}`, `Destination: ${trip.destination}`, `Dates: ${trip.startDate} to ${trip.endDate}`, `Currency: ${trip.currency} | Status: ${trip.status}`, `Description: ${trip.description || 'None'}`] },
       ...(!participantId ? [
@@ -68,15 +92,71 @@ export async function generatePdf(report: FinancialReport): Promise<Blob> {
       doc.text(part, 18, y); y += size * 0.48 + 2
     }
   }
+  const drawTable = (headers: string[], widths: number[], rows: string[][]) => {
+    const lineHeight = 4.5
+    const bottom = pageHeight - 22
+    const header = () => {
+      if (y + 10 > bottom) { doc.addPage(); y = 24 }
+      let x = 18
+      doc.setFontSize(8)
+      for (let i = 0; i < headers.length; i++) {
+        doc.setFillColor(66, 110, 175); doc.rect(x, y, widths[i], 9, 'F')
+        doc.setTextColor('#ffffff'); doc.text(headers[i], x + 2, y + 6)
+        x += widths[i]
+      }
+      y += 9
+    }
+    header()
+    doc.setFontSize(8)
+    for (const row of rows) {
+      const cells: string[][] = row.map((cell, i) => doc.splitTextToSize(cell || ' ', widths[i] - 4))
+      const totalLines = Math.max(...cells.map(cell => cell.length), 1)
+      let offset = 0
+      while (offset < totalLines) {
+        let availableLines = Math.floor((bottom - y - 4) / lineHeight)
+        if (availableLines < 1) {
+          doc.addPage(); y = 24; header()
+          availableLines = Math.floor((bottom - y - 4) / lineHeight)
+        }
+        const lines = Math.min(totalLines - offset, availableLines)
+        const height = lines * lineHeight + 4
+        let x = 18
+        doc.setDrawColor(220, 226, 234)
+        doc.setTextColor('#253832')
+        for (let i = 0; i < cells.length; i++) {
+          doc.rect(x, y, widths[i], height)
+          cells[i].slice(offset, offset + lines).forEach((line, index) => doc.text(line, x + 2, y + 4 + index * lineHeight))
+          x += widths[i]
+        }
+        y += height
+        offset += lines
+      }
+    }
+    y += 6
+  }
   addLine('LAAG', 24, '#353535')
   addLine(report.title, 16)
   addLine(report.subtitle, 11)
   addLine(`Generated locally: ${new Date().toISOString()}`, 8, '#66756F')
+  y += 4
+  addLine('Expense receipt', 15, '#353535')
+  addLine('Personal shares are shown after any trip-budget cover.', 9, '#66756F')
+  drawTable(['Item', 'Expense total', 'Personal share'], [80, 38, 56], report.receipt.items.length
+    ? report.receipt.items.map(item => [`${item.name}\n${item.details}`, item.total, item.shares.join('\n')])
+    : [['No expenses recorded.', '', '']])
+  addLine(`Grand total | listed expenses: ${report.receipt.total}`, 11)
+  y += 3
+  addLine('Participant shares and balances', 12, '#353535')
+  addLine('Remaining balances include recorded repayments, not unpaid tracked settlements.', 9, '#66756F')
+  drawTable(['Participant', 'Personal share', 'Paid for expenses', 'Remaining'], [45, 37, 40, 52], report.receipt.balances.length
+    ? report.receipt.balances.map(balance => [balance.name, balance.share, balance.paid, balance.remaining])
+    : [['No participants.', '', '', '']])
+  addLine('Detailed financial statement', 14, '#353535')
   for (const section of report.sections) {
     y += 6
     if (y > pageHeight - 40) { doc.addPage(); y = 24 }
     addLine(section.title, 13, '#353535')
-    for (const line of section.lines.length ? section.lines : ['No records.']) addLine(line)
+    drawTable(['Details'], [174], (section.lines.length ? section.lines : ['No records.']).map(line => [line]))
   }
   const count = doc.getNumberOfPages()
   for (let page = 1; page <= count; page++) {

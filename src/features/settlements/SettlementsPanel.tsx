@@ -11,6 +11,7 @@ import { Card } from '../../components/ui/card'
 import { Input } from '../../components/ui/input'
 import { Textarea } from '../../components/ui/textarea'
 import { ConfirmDialog, EmptyState, Field, FormActions, FormError, Modal, MoneyField, Progress } from '../../components/common'
+import { Receipt } from '../../components/Receipt'
 import { ParticipantStatementDialog } from '../participants/ParticipantStatementDialog'
 
 export function SettlementsPanel({ tripId }: { tripId: string }) {
@@ -36,7 +37,7 @@ export function SettlementsPanel({ tripId }: { tripId: string }) {
   return <><div className="section-heading"><div><h2>Settle up, stress less</h2><p className="muted">Simple transfers. Clear payment history.</p></div></div>
     <p className="notice info">Each suggestion is based on everyone’s trip contributions, shared expense amounts, recorded payments, and other unpaid settlements. Tap “See calculation” before tracking. Recommendations are not payments.</p>
     {participants.length > 0 && <Card className="panel statement-picker"><h3>Check a participant’s breakdown</h3><p className="muted">Every expense share, who pays whom, and actual repayments in one statement.</p><Field label="Choose participant"><select value={selectedParticipantId} onChange={e => setSelectedParticipantId(e.target.value)}><option value="">Select a participant</option>{participants.map(person => <option key={person.id} value={person.id}>{person.name}{!person.active ? ' (inactive)' : ''}</option>)}</select></Field><Button variant="outline" disabled={!selectedParticipantId} onClick={() => setStatementId(selectedParticipantId)}><ClipboardList />View participant breakdown</Button></Card>}
-    <Card className="panel"><h3>New settlement recommendations</h3>{recommendations.length ? recommendations.map((r,i) => <div className="recommendation" key={`${r.fromId}-${r.toId}-${i}`}><button className="recommendation-explanation" onClick={() => showCurrentCalculation(r.fromId, r.toId, r.amount)} aria-label={`See calculation: ${participantName(r.fromId)} owes ${participantName(r.toId)} ${formatMoney(r.amount, trip.currency)}`}><span className="transfer-people"><strong>{participantName(r.fromId)}</strong><ArrowRight size={18} /><strong>{participantName(r.toId)}</strong></span><strong>{formatMoney(r.amount, trip.currency)}</strong><span>See calculation</span></button><Button disabled={busy} variant="outline" onClick={() => run(() => laagService.trackSettlement(tripId, r))}><Plus />Track settlement</Button></div>) : <p className="muted">No new transfers to track. Check outstanding settlements below.</p>}</Card>
+    <Card className="panel"><h3>New settlement recommendations</h3><Receipt title="Settlement receipt" subjectLabel="Trip" subject={trip.name} label="Settlement recommendations receipt"><p className="receipt-note">Suggested transfers are not recorded payments.</p>{recommendations.length ? recommendations.map((r,i) => <div className="recommendation" key={`${r.fromId}-${r.toId}-${i}`}><button className="recommendation-explanation" onClick={() => showCurrentCalculation(r.fromId, r.toId, r.amount)} aria-label={`See calculation: ${participantName(r.fromId)} owes ${participantName(r.toId)} ${formatMoney(r.amount, trip.currency)}`}><span className="transfer-people"><strong>{participantName(r.fromId)}</strong><ArrowRight size={18} /><strong>{participantName(r.toId)}</strong></span><strong>{formatMoney(r.amount, trip.currency)}</strong><span>See calculation</span></button><Button disabled={busy} variant="outline" onClick={() => run(() => laagService.trackSettlement(tripId, r))}><Plus />Track settlement</Button></div>) : <p className="muted">No new transfers to track. Check outstanding settlements below.</p>}</Receipt></Card>
     <div className="section-heading"><h2>Tracked settlements</h2><span className="muted">{settlements.length} records</span></div>
     {!settlements.length ? <EmptyState title="No tracked settlements" description="Start tracking a recommendation above. Nothing is marked paid automatically." /> : <div className="settlement-grid">{settlements.map(s => {
       const paid = paidAmount(s), status = paymentStatus(s)
@@ -70,56 +71,49 @@ function SettlementCalculationDialog({ calculation, amount, currency, fromId, to
   onClose(): void
   onViewParticipant(id: string): void
 }) {
+  const [receiptParticipantId, setReceiptParticipantId] = useState(fromId)
   const name = (id: string) => calculation.participants.find(p => p.participantId === id)?.participantName ?? currentNames(id)
   const money = (value: number) => formatMoney(value, currency)
-  const payerTotals = new Map<string, { participantName: string; amount: number }>()
-  for (const expense of calculation.relatedExpenses) {
-    const payers = expense.payers ?? [
-      ...(expense.fromPaid ? [{ participantId: fromId, participantName: name(fromId), amount: expense.fromPaid }] : []),
-      ...(expense.toPaid ? [{ participantId: toId, participantName: name(toId), amount: expense.toPaid }] : []),
-    ]
-    for (const payer of payers) {
-      const current = payerTotals.get(payer.participantId)
-      payerTotals.set(payer.participantId, {
-        participantName: payer.participantName,
-        amount: safeSum([current?.amount ?? 0, payer.amount]),
-      })
-    }
-  }
   const totalSpent = safeSum(calculation.relatedExpenses.map(expense => expense.total))
-  const fromShare = safeSum(calculation.relatedExpenses.map(expense => expense.fromShare))
-  const toShare = safeSum(calculation.relatedExpenses.map(expense => expense.toShare))
+  const personalShare = (expense: SettlementCalculation['relatedExpenses'][number]) => receiptParticipantId === fromId ? expense.fromShare : expense.toShare
+  const totalShare = safeSum(calculation.relatedExpenses.map(personalShare))
+  const receiptParticipant = calculation.participants.find(person => person.participantId === receiptParticipantId)
   const balanceLabel = (balance: number) => balance < 0 ? `Owes ${money(Math.abs(balance))}` : balance > 0 ? `Receives ${money(balance)}` : 'Settled'
-  return <Modal title={`Why ${name(fromId)} owes ${name(toId)}`} description={`${money(amount)} is a suggested transfer, not a recorded payment.`} onClose={onClose}>
+  return <Modal title="Expense share receipt" description={`${money(amount)} is the settlement amount, not necessarily a recorded payment.`} onClose={onClose} className="receipt-dialog">
     {!saved && <p className="notice warning">This is based on the current trip records. The original calculation was not saved for this recommendation.</p>}
     {saved && <p className="notice info">Saved when this settlement was created ({new Date(calculation.calculatedAt).toLocaleString()}). These figures preserve the calculation even if trip expenses change later.</p>}
     <div className="statement-current-links"><p className="statement-help">For all expense splits and actual payments up to now, open a current participant statement:</p><div className="inline-actions"><Button variant="outline" onClick={() => onViewParticipant(fromId)}>{currentNames(fromId)} · full breakdown</Button><Button variant="outline" onClick={() => onViewParticipant(toId)}>{currentNames(toId)} · full breakdown</Button></div></div>
     <h3 className="calculation-heading">Expense breakdown</h3>
-    <p className="muted calculation-intro">These expenses involve at least one person in this transfer. The grand total sums only the expenses listed here.</p>
-    {calculation.relatedExpenses.length ? <div className="table-scroll calculation-table expense-breakdown-table"><table>
-      <thead><tr><th>Date</th><th>Expense</th><th>Total spent</th><th>Paid by</th><th>{name(fromId)} share</th><th>{name(toId)} share</th></tr></thead>
-      <tbody>{calculation.relatedExpenses.map(expense => {
-        const payers = expense.payers ?? [
-          ...(expense.fromPaid ? [{ participantId: fromId, participantName: name(fromId), amount: expense.fromPaid }] : []),
-          ...(expense.toPaid ? [{ participantId: toId, participantName: name(toId), amount: expense.toPaid }] : []),
-        ]
-        return <tr key={expense.expenseId}>
-          <td data-label="Date">{expense.date}</td>
-          <td data-label="Expense"><strong>{expense.name}</strong><small>{expense.category}</small></td>
-          <td data-label="Total spent" className="money-cell">{money(expense.total)}</td>
-          <td data-label="Paid by"><div className="payer-list">{payers.map(payer => <span key={payer.participantId}>{payer.participantName}<strong>{money(payer.amount)}</strong></span>)}</div></td>
-          <td data-label={`${name(fromId)} share`} className="money-cell">{money(expense.fromShare)}</td>
-          <td data-label={`${name(toId)} share`} className="money-cell">{money(expense.toShare)}</td>
-        </tr>
-      })}</tbody>
-      <tfoot><tr>
-        <th colSpan={2}>Grand total</th>
-        <td data-label="Total spent" className="money-cell">{money(totalSpent)}</td>
-        <td data-label="Paid by"><div className="payer-list">{[...payerTotals.entries()].map(([id, payer]) => <span key={id}>{payer.participantName}<strong>{money(payer.amount)}</strong></span>)}</div></td>
-        <td data-label={`${name(fromId)} total share`} className="money-cell">{money(fromShare)}</td>
-        <td data-label={`${name(toId)} total share`} className="money-cell">{money(toShare)}</td>
-      </tr></tfoot>
-    </table></div> : <p className="muted">No expense records are linked to these travelers.</p>}
+    <div className="inline-actions receipt-selector" role="group" aria-label="Choose receipt participant">
+      {[fromId, toId].map(id => <Button key={id} variant={receiptParticipantId === id ? 'default' : 'outline'} aria-pressed={receiptParticipantId === id} onClick={() => setReceiptParticipantId(id)}>{name(id)}</Button>)}
+    </div>
+    <Receipt title="Expense receipt" subjectLabel="Participant" subject={name(receiptParticipantId)} label={`${name(receiptParticipantId)} expense receipt`}>
+      <p className="receipt-note">Expenses involving either traveler are listed below. Shares are personal amounts after any trip-budget cover.</p>
+      {calculation.relatedExpenses.length ? <table className="receipt-table" aria-label="Itemized expense shares">
+        <thead><tr><th scope="col">Item</th><th scope="col">Expense total</th><th scope="col">Personal share</th></tr></thead>
+        <tbody>{calculation.relatedExpenses.map(expense => {
+          const payers = expense.payers ?? [
+            ...(expense.fromPaid ? [{ participantId: fromId, participantName: name(fromId), amount: expense.fromPaid }] : []),
+            ...(expense.toPaid ? [{ participantId: toId, participantName: name(toId), amount: expense.toPaid }] : []),
+          ]
+          return <tr key={expense.expenseId}>
+            <th scope="row"><strong>{expense.name}</strong><small>{expense.date} · {expense.category}</small><small>Paid by {payers.map(payer => `${payer.participantName} ${money(payer.amount)}`).join(', ')}</small></th>
+            <td>{money(expense.total)}</td><td>{money(personalShare(expense))}</td>
+          </tr>
+        })}</tbody>
+      </table> : <p className="receipt-note">No expense records are linked to these travelers.</p>}
+      <dl className="receipt-totals">
+        <div><dt>Grand total · listed expenses</dt><dd>{money(totalSpent)}</dd></div>
+        <div><dt>Total personal share</dt><dd>{money(totalShare)}</dd></div>
+        {receiptParticipant ? <>
+          <div><dt>Paid for expenses</dt><dd>{money(receiptParticipant.contribution)}</dd></div>
+          <div><dt>Repayments sent / received</dt><dd>{money(receiptParticipant.paymentsSent)} / {money(receiptParticipant.paymentsReceived)}</dd></div>
+          <div className="receipt-balance"><dt>{receiptParticipant.balanceAfterPayments > 0 ? 'To receive' : receiptParticipant.balanceAfterPayments < 0 ? 'To pay' : 'Settled'}</dt><dd>{money(Math.abs(receiptParticipant.balanceAfterPayments))}</dd></div>
+        </> : <div><dt>Balance unavailable for this saved calculation</dt></div>}
+      </dl>
+      <p className="receipt-note">Balance = paid for expenses − personal share + repayments sent − repayments received. Unpaid tracked amounts are not payments.</p>
+    </Receipt>
+    <Receipt title="Calculation details" subjectLabel="Settlement" subject={`${name(fromId)} / ${name(toId)}`} label="Settlement calculation details">
     <h3 className="calculation-heading">How the balances lead to this transfer</h3>
     <p className="muted calculation-intro">For each traveler, what they paid minus their share is adjusted by payments already recorded and tracked amounts still owed.</p>
     <div className="table-scroll calculation-table balance-calculation-table"><table>
@@ -135,5 +129,6 @@ function SettlementCalculationDialog({ calculation, amount, currency, fromId, to
     </table></div>
     <h3 className="calculation-heading">Other unpaid tracked settlements</h3>
     {calculation.openSettlements.length ? <div className="calculation-ledger">{calculation.openSettlements.map(s => <article key={s.settlementId}><div className="row-between"><span>{s.fromName} <ArrowRight size={14} /> {s.toName}</span><strong>{money(s.remaining)} remaining</strong></div><small className="muted">{money(s.paid)} of {money(s.amount)} paid</small></article>)}</div> : <p className="muted">No other unpaid settlements affected this calculation.</p>}
+    </Receipt>
   </Modal>
 }

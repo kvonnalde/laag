@@ -5,6 +5,7 @@ import { formatMoney, moneyInput, parseDecimal, parseMoney, safeSum } from '../.
 import { laagService, newId, today } from '../../services/laagService'
 import { errorMessage, useLaagStore } from '../../stores/useLaagStore'
 import { Field, FormActions, FormError, Modal, MoneyField } from '../../components/common'
+import { Receipt } from '../../components/Receipt'
 import { Input } from '../../components/ui/input'
 import { Textarea } from '../../components/ui/textarea'
 
@@ -61,7 +62,13 @@ export function ExpenseForm({ trip, participants, expenses, expense, onClose }: 
     }}>{splitMethods.map(m => <option key={m} value={m}>{m === 'custom' ? 'Custom amounts' : m === 'shares' ? 'Share-based' : m === 'percentage' ? 'Percentage' : 'Equal split'}</option>)}</select></Field>
     <fieldset className="allocation-fieldset"><legend>Who shares this expense?</legend><p className="muted small">{method === 'equal' ? 'Equal shares; leftover minor units go in participant order.' : method === 'percentage' ? 'Enter percentages totaling 100% (up to two decimal places).' : method === 'custom' ? 'Assigned amounts must equal the total.' : 'Enter whole-number weights, such as 1, 2, 3.'}</p>{eligible.map(p => <div className="allocation-row" key={p.id}><label className="checkbox-label"><input type="checkbox" checked={p.id in sharing} onChange={e => toggle(sharing, p.id, e.target.checked, setSharing, method === 'shares' || method === 'equal' ? '1' : '0')} />{p.name}</label>{p.id in sharing && method !== 'equal' && <Input aria-label={`${p.name} split value`} inputMode="decimal" value={sharing[p.id]} onChange={e => setSharing({ ...sharing, [p.id]: e.target.value })} />}{method === 'equal' && p.id in sharing && <span className="muted">{formatMoney(preview.find(s => s.participantId === p.id)?.amount ?? 0, trip.currency)}</span>}</div>)}</fieldset>
     {previewError && <p className="notice warning small">{previewError}</p>}
-    {preview.length > 0 && method !== 'equal' && <div className="split-preview">{preview.map(s => <span key={s.participantId}>{participants.find(p => p.id === s.participantId)?.name}: {formatMoney(s.amount, trip.currency)}</span>)}</div>}
+    {preview.length > 0 && <Receipt title="Share preview" subjectLabel="Item" subject={name || 'New expense'} label="Expense share preview">
+      <p className="receipt-note">Assigned shares before any trip-budget cover.</p>
+      <table className="receipt-table" aria-label="Preview of assigned shares"><thead><tr><th scope="col">Participant</th><th scope="col">Assigned share</th></tr></thead><tbody>
+        {preview.map(s => <tr key={s.participantId}><th scope="row">{participants.find(p => p.id === s.participantId)?.name}</th><td>{formatMoney(s.amount, trip.currency)}</td></tr>)}
+      </tbody></table>
+      <dl className="receipt-totals"><div className="receipt-balance"><dt>Expense total</dt><dd>{formatMoney(safeSum(preview.map(s => s.amount)), trip.currency)}</dd></div></dl>
+    </Receipt>}
     <Field label="Description"><Textarea maxLength={2000} value={description} onChange={e => setDescription(e.target.value)} /></Field><FormError error={error} /><FormActions onCancel={onClose} />
   </form></Modal>
 }

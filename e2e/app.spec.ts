@@ -49,9 +49,10 @@ test('full local workflow: expenses, partial settlements, PDF and persistent off
   await page.getByRole('button', { name: 'Track settlement' }).click()
   await expect(page.getByText('pending', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: /See saved calculation/ }).click()
-  const calculation = page.getByRole('dialog', { name: /Why Bob owes Alice/ })
+  const calculation = page.getByRole('dialog', { name: 'Expense share receipt' })
   await expect(calculation.getByText('Beach dinner')).toBeVisible()
   await expect(calculation.getByText('Expense breakdown')).toBeVisible()
+  await expect(calculation.getByRole('region', { name: 'Bob expense receipt' })).toContainText('Total personal share₱50.00')
   await calculation.getByRole('button', { name: 'Close' }).click()
   await page.getByRole('button', { name: 'Record payment' }).click()
   await page.getByLabel('Payment amount (PHP)', { exact: true }).fill('20')
@@ -166,10 +167,15 @@ test('balances adapt to narrow screens and retain payment details', async ({ pag
   await page.setViewportSize({ width: 320, height: 900 })
   await page.getByRole('navigation', { name: 'Trip workspace' }).getByRole('link', { name: 'Settlements' }).click()
   await page.getByRole('button', { name: /See calculation: Bob owes/ }).click()
-  const calculation = page.getByRole('dialog', { name: /Why Bob owes/ })
+  const calculation = page.getByRole('dialog', { name: 'Expense share receipt' })
+  const receipt = calculation.getByRole('region', { name: 'Bob expense receipt' })
+  expect(await receipt.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  expect((await calculation.boundingBox())!.width).toBeLessThanOrEqual(293)
   for (const table of await calculation.locator('.calculation-table').all()) {
     expect(await table.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
   }
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await expect.poll(async () => (await calculation.boundingBox())!.width).toBeGreaterThanOrEqual(900)
 })
 
 test('invalid imports preserve data; replace requires verified recovery backup', async ({ page }) => {
